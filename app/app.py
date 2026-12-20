@@ -47,6 +47,7 @@ Security
 """
 
 import base64
+from io import BytesIO
 import logging
 import os
 import time
@@ -56,6 +57,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, UnidentifiedImageError
 from dotenv import load_dotenv
 from facetools import FaceDetection, IdentityVerification, LivenessDetection
 from flask import Flask, Response, jsonify, request
@@ -85,13 +87,26 @@ resnet_name        = environ.get("RESNET", "InceptionResnetV1_vggface2.onnx")
 deeppix_name       = environ.get("DEEPPIX", "OULU_Protocol_2_model_0_0.onnx")
 minifas_name       = environ.get("MINIFAS", "MiniFASNetV2.onnx")
 facebank_name      = environ.get("FACEBANK", "facebank.csv")
-max_content_mb     = float(environ.get("MAX_CONTENT_MB", "10"))   # 10MB — DG2 can be large
+max_content_mb     = float(environ.get("MAX_CONTENT_MB", "10"))
+max_image_pixels   = int(environ.get("MAX_IMAGE_PIXELS", "25000000"))
 rate_limit         = environ.get("RATE_LIMIT", "30 per minute")
+
+if not np.isfinite(max_content_mb) or max_content_mb <= 0:
+    raise ValueError("MAX_CONTENT_MB must be a positive finite number.")
+if max_image_pixels <= 0:
+    raise ValueError("MAX_IMAGE_PIXELS must be a positive integer.")
 
 # KYC thresholds — aligned with React Native app decision logic
 LIVENESS_THRESHOLD    = float(environ.get("LIVENESS_THRESHOLD", "0.80"))   # app requires >= 0.80
 FACE_MATCH_THRESHOLD  = float(environ.get("FACE_MATCH_THRESHOLD", "0.85"))  # app requires >= 0.85
 IDENTITY_THRESHOLD    = float(environ.get("IDENTITY_THRESHOLD", "0.9"))
+
+if not np.isfinite(LIVENESS_THRESHOLD) or not 0 <= LIVENESS_THRESHOLD <= 1:
+    raise ValueError("LIVENESS_THRESHOLD must be between 0 and 1.")
+if not np.isfinite(FACE_MATCH_THRESHOLD) or not 0 <= FACE_MATCH_THRESHOLD <= 1:
+    raise ValueError("FACE_MATCH_THRESHOLD must be between 0 and 1.")
+if not np.isfinite(IDENTITY_THRESHOLD) or not 0 < IDENTITY_THRESHOLD <= 2:
+    raise ValueError("IDENTITY_THRESHOLD must be greater than 0 and at most 2.")
 
 _raw_keys = environ.get("API_KEYS", "")
 VALID_API_KEYS = set(k.strip() for k in _raw_keys.split(",") if k.strip())
@@ -209,10 +224,25 @@ def _raw_to_image(raw: bytes):
         return None, _err(
             f"Unsupported image format '{img_type}'. "
             f"Allowed: {', '.join(sorted(ALLOWED_IMAGE_TYPES))}.", 400)
+    try:
+        with Image.open(BytesIO(raw)) as image_header:
+            if image_header.format is None or image_header.format.lower() not in ALLOWED_IMAGE_TYPES:
+                return None, _err("Image content does not match an allowed format.", 400)
+            width, height = image_header.size
+            if width <= 0 or height <= 0 or width * height > max_image_pixels:
+                return None, _err(
+                    f"Image dimensions exceed the {max_image_pixels:,}-pixel limit.", 413
+                )
+            image_header.verify()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        return None, _err("Could not validate image content.", 400)
+
     nparr = np.frombuffer(raw, np.uint8)
     image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if image is None:
         return None, _err("Could not decode image.", 400)
+    if image.shape[0] * image.shape[1] > max_image_pixels:
+        return None, _err("Decoded image exceeds the configured pixel limit.", 413)
     return image, None
 
 
@@ -231,8 +261,8 @@ def _resolve_image(field_name: str):
         if not b64:
             return None, _err(f"Missing field '{field_name}' in JSON body.", 400)
         try:
-            raw = base64.b64decode(b64)
-        except Exception:
+            raw = base64.b64decode(b64, validate=True)
+        except (ValueError, TypeError):
             return None, _err(f"'{field_name}' is not valid base64.", 400)
         return _raw_to_image(raw)
 
@@ -271,8 +301,8 @@ def _resolve_dg2():
         # Pre-extracted face JPEG as base64 — just decode it
         if "reference_image" in body:
             try:
-                raw = base64.b64decode(body["reference_image"])
-            except Exception:
+                raw = base64.b64decode(body["reference_image"], validate=True)
+            except (ValueError, TypeError):
                 return None, _err("'reference_image' is not valid base64.", 400)
             return _raw_to_image(raw)
 

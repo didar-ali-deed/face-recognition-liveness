@@ -36,66 +36,76 @@ from typing import Optional, Tuple
 # ---------------------------------------------------------------------------
 
 def _read_length(data: bytes, offset: int) -> Tuple[int, int]:
-    """
-    Parse ASN.1/BER length at offset.
-    Returns (length_value, bytes_consumed).
-    """
+    """Parse a definite BER length, rejecting truncated and unsupported forms."""
+    if offset < 0 or offset >= len(data):
+        raise ValueError("Missing BER length.")
     first = data[offset]
     if first < 0x80:
         return first, 1
+
     num_bytes = first & 0x7F
+    if num_bytes == 0:
+        raise ValueError("Indefinite BER lengths are not supported.")
+    if num_bytes > 4 or offset + 1 + num_bytes > len(data):
+        raise ValueError("Invalid or truncated BER length.")
+
     length = int.from_bytes(data[offset + 1: offset + 1 + num_bytes], "big")
+    if length < 0x80:
+        raise ValueError("Non-canonical BER length.")
     return length, 1 + num_bytes
 
 
 def _read_tag(data: bytes, offset: int) -> Tuple[int, int]:
-    """
-    Parse ASN.1/BER tag at offset (handles 1- and 2-byte tags).
-    Returns (tag_value, bytes_consumed).
-    """
+    """Parse a one- or two-byte BER tag; reject unsupported extended tags."""
+    if offset < 0 or offset >= len(data):
+        raise ValueError("Missing BER tag.")
     first = data[offset]
     if (first & 0x1F) != 0x1F:
         return first, 1
-    # Two-byte tag
+    if offset + 1 >= len(data):
+        raise ValueError("Truncated extended BER tag.")
     second = data[offset + 1]
+    if second & 0x80:
+        raise ValueError("BER tags longer than two bytes are not supported.")
+    if (second & 0x7F) == 0:
+        raise ValueError("Invalid extended BER tag.")
     return (first << 8) | second, 2
 
 
-def _find_tag(data: bytes, target_tag: int) -> Optional[bytes]:
-    """
-    Walk the TLV tree recursively and return the VALUE of the first
-    occurrence of target_tag, or None if not found.
-    """
+def _find_tag(data: bytes, target_tag: int, depth: int = 0) -> Optional[bytes]:
+    """Walk a bounded TLV tree and return a complete target value."""
+    if depth > 32:
+        return None
+
     offset = 0
     while offset < len(data):
         try:
             tag, tag_len = _read_tag(data, offset)
             offset += tag_len
-            length, len_len = _read_length(data, offset)
-            offset += len_len
-        except (IndexError, struct.error):
-            break
+            length, length_len = _read_length(data, offset)
+            offset += length_len
+        except (IndexError, ValueError, struct.error):
+            return None
 
-        value = data[offset: offset + length]
+        value_end = offset + length
+        if value_end > len(data):
+            return None
+        value = data[offset:value_end]
 
         if tag == target_tag:
             return value
 
-        # Recurse into constructed tags (bit 5 of first byte set, or known composites)
         first_byte = (tag >> 8) if tag > 0xFF else tag
-        if (first_byte & 0x20) or tag in (0x7F61, 0x7F60, 0xA1, 0x02):
-            result = _find_tag(value, target_tag)
+        is_constructed = bool(first_byte & 0x20)
+        if is_constructed:
+            result = _find_tag(value, target_tag, depth + 1)
             if result is not None:
                 return result
 
-        offset += length
+        offset = value_end
 
     return None
 
-
-# ---------------------------------------------------------------------------
-# CBEFF / ISO 19794-5 image extraction
-# ---------------------------------------------------------------------------
 
 _JPEG_MAGIC      = b"\xff\xd8\xff"
 _JPEG2000_MAGIC  = b"\x00\x00\x00\x0c\x6a\x50\x20\x20"   # JP2 signature box
@@ -149,8 +159,7 @@ def decode_dg2(dg2_bytes: bytes) -> Optional[bytes]:
         biometric_data = _find_tag(dg2_bytes, 0x7F2E)
 
     if biometric_data is None:
-        # Last resort: scan the whole DG2 for JPEG magic
-        return _extract_image_from_cbeff(dg2_bytes)
+        return None
 
     return _extract_image_from_cbeff(biometric_data)
 
@@ -165,11 +174,22 @@ def decode_dg2_to_cv2(dg2_bytes: bytes):
     """
     import cv2
     import numpy as np
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
 
     image_bytes = decode_dg2(dg2_bytes)
     if image_bytes is None:
         return None
 
+    try:
+        with Image.open(BytesIO(image_bytes)) as image_header:
+            if image_header.width <= 0 or image_header.height <= 0:
+                return None
+            if image_header.width * image_header.height > 25_000_000:
+                return None
+            image_header.verify()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        return None
+
     nparr = np.frombuffer(image_bytes, dtype=np.uint8)
-    image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-    return image  # None if OpenCV couldn't decode it
+    return cv2.imdecode(nparr, cv2.IMREAD_COLOR)

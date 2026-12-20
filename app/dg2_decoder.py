@@ -149,9 +149,13 @@ def decode_dg2(dg2_bytes: bytes) -> Optional[bytes]:
         except ValueError:
             import base64
             try:
-                dg2_bytes = base64.b64decode(dg2_bytes)
+                dg2_bytes = base64.b64decode(dg2_bytes, validate=True)
             except Exception:
                 return None
+
+    if not isinstance(dg2_bytes, (bytes, bytearray)) or len(dg2_bytes) > 10 * 1024 * 1024:
+        return None
+    dg2_bytes = bytes(dg2_bytes)
 
     # Try tag 5F2E first (standard), then 7F2E (alternate)
     biometric_data = _find_tag(dg2_bytes, 0x5F2E)

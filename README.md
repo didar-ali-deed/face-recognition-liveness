@@ -160,6 +160,7 @@ FACE_MATCH_THRESHOLD=0.85
 IDENTITY_THRESHOLD=0.90
 
 MAX_CONTENT_MB=10
+MAX_IMAGE_PIXELS=25000000
 RATE_LIMIT=30 per minute
 PORT=5000
 FLASK_DEBUG=false
@@ -246,7 +247,7 @@ python -m pip install pytest
 pytest
 ```
 
-The repository README reports 37 tests covering face detection, identity verification, liveness, and API routes. Re-run the suite in your environment to confirm the current result; passing software tests do not measure real-world biometric performance.
+The main test module contains 37 test functions covering face detection, identity verification, liveness, and API routes. A separate DG2 parser module adds 10 malformed-input and TLV-structure tests. Run both with `python -m pytest tests/ -v`; passing software tests do not measure real-world biometric performance.
 
 ## Docker
 
@@ -254,7 +255,7 @@ Build and run the container:
 
 ```bash
 docker build -t face-recognition-liveness .
-docker run --rm -p 5000:5000 face-recognition-liveness
+docker run --rm -p 5000:5000 --env-file app/.env -v "$(pwd)/data:/app/data" face-recognition-liveness
 ```
 
 Configure the API key, checkpoints, facebank, port, and other runtime settings using the deployment's secret/environment configuration. Do not bake secrets or personal biometric records into the image.
@@ -279,4 +280,4 @@ Review each upstream project's license and model-use conditions. This repository
 
 ## License
 
-Review the repository's `LICENSE` file and the separate license terms for each model and dependency before reuse or redistribution.
+There is currently no root `LICENSE` file. Treat reuse rights as ungranted until the repository owner adds a license. Third-party model weights, dependencies, and the tracked sample face images require separate rights and provenance checks.

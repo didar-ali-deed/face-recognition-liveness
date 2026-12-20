@@ -1,18 +1,24 @@
 # syntax=docker/dockerfile:1
 
-FROM python:3.9-slim-buster
+FROM python:3.10-slim-bookworm
 
-RUN apt-get update
-RUN apt-get install ffmpeg libsm6 libxext6  -y
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    FLASK_DEBUG=false
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ffmpeg libsm6 libxext6 libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
 COPY . .
 
-RUN pip3 install -r requirements.txt
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip install --no-cache-dir -e .
 
-RUN pip3 install -e .
+EXPOSE 5000
 
-WORKDIR /app/app
-
-CMD [ "python3", "-m" , "flask", "run", "--host=0.0.0.0", "--port=5000"]
+# app.py starts Waitress when FLASK_DEBUG is false.
+CMD ["python", "app/app.py"]

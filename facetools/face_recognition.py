@@ -53,7 +53,9 @@ class IdentityVerification:
                 "Run create_facebank.py to generate it."
             )
 
-        self.threshold = threshold
+        if not np.isfinite(threshold) or threshold <= 0 or threshold > 2:
+            raise ValueError("threshold must be a finite value in the interval (0, 2].")
+        self.threshold = float(threshold)
         self.resnet = onnxruntime.InferenceSession(
             checkpoint_path, providers=["CPUExecutionProvider"]
         )
@@ -61,8 +63,8 @@ class IdentityVerification:
         df = pd.read_csv(facebank_path)
         self._validate_facebank(df, facebank_path)
 
-        self.names: np.ndarray = df.iloc[:, 0].values          # shape (N,)
-        self.embeddings: np.ndarray = df.iloc[:, 1:].values    # shape (N, 512)
+        self.names: np.ndarray = df.iloc[:, 0].astype(str).to_numpy()
+        self.embeddings: np.ndarray = df.iloc[:, 1:].to_numpy(dtype=np.float32)
 
     # ------------------------------------------------------------------
     # Public interface
@@ -124,12 +126,20 @@ class IdentityVerification:
 
     def _embed(self, face_arr: np.ndarray) -> np.ndarray:
         """Run inference and return a 512-dim L2-normalised embedding."""
-        face_arr = np.moveaxis(face_arr, -1, 0)                          # HWC → CHW
-        input_arr = np.expand_dims((face_arr - 127.5) / 128.0, 0)       # normalise
+        if not isinstance(face_arr, np.ndarray) or face_arr.ndim != 3 or face_arr.shape[2] != 3:
+            raise ValueError("face_arr must be a non-empty HxWx3 BGR image.")
+        if face_arr.shape[0] == 0 or face_arr.shape[1] == 0:
+            raise ValueError("face_arr must be a non-empty HxWx3 BGR image.")
+        if not np.issubdtype(face_arr.dtype, np.number) or not np.isfinite(face_arr).all():
+            raise ValueError("face_arr must contain finite numeric pixel values.")
+        chw = np.moveaxis(face_arr.astype(np.float32), -1, 0)  # HWC -> CHW
+        input_arr = np.expand_dims((chw - 127.5) / 128.0, 0)
         embedding = self.resnet.run(
             ["output"], {"input": input_arr.astype(np.float32)}
         )[0]
-        return embedding  # shape (1, 512)
+        if embedding.shape != (1, 512) or not np.isfinite(embedding).all():
+            raise ValueError("Recognition model returned an invalid embedding.")
+        return embedding
 
     @staticmethod
     def _validate_facebank(df: pd.DataFrame, path: str) -> None:
@@ -144,6 +154,19 @@ class IdentityVerification:
                 f"Expected 513 columns (name + 512 embedding dims), "
                 f"got {df.shape[1]}. Re-run create_facebank.py."
             )
+        if df.empty:
+            raise ValueError(f"Facebank at {path} contains no identity records.")
+        labels = df.iloc[:, 0]
+        if labels.isna().any() or labels.astype(str).str.strip().eq("").any():
+            raise ValueError(f"Facebank at {path} contains an empty identity label.")
+        try:
+            embeddings = df.iloc[:, 1:].to_numpy(dtype=np.float32)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Facebank at {path} contains non-numeric embeddings.") from exc
+        if not np.isfinite(embeddings).all():
+            raise ValueError(f"Facebank at {path} contains NaN or infinite embeddings.")
+        if np.any(np.linalg.norm(embeddings, axis=1) == 0):
+            raise ValueError(f"Facebank at {path} contains zero-length embeddings.")
 
 
 def show_progress(block_num, block_size, total_size):

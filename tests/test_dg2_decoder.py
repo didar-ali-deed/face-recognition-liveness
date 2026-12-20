@@ -47,3 +47,11 @@ def test_rejects_excessive_tlv_nesting():
     for _ in range(34):
         value = bytes([0x7F, 0x61, len(value)]) + value
     assert _find_tag(value, 0x5F2E) is None
+
+
+def test_rejects_invalid_base64_input():
+    assert decode_dg2("%%%not-base64%%%") is None
+
+
+def test_rejects_oversized_dg2_input():
+    assert decode_dg2(b"x" * (10 * 1024 * 1024 + 1)) is None

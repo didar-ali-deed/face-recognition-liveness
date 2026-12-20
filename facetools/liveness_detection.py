@@ -114,9 +114,19 @@ class LivenessDetection:
         deeppix_weight: float = DEEPPIX_WEIGHT,
         minifas_weight: float = MINIFAS_WEIGHT,
     ):
-        self.threshold = threshold
-        self.deeppix_weight = deeppix_weight
-        self.minifas_weight = minifas_weight
+        if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+            raise ValueError("threshold must be between 0 and 1.")
+        if (
+            not np.isfinite(deeppix_weight)
+            or not np.isfinite(minifas_weight)
+            or deeppix_weight < 0
+            or minifas_weight < 0
+            or deeppix_weight + minifas_weight <= 0
+        ):
+            raise ValueError("Liveness model weights must be finite, non-negative, and have a positive sum.")
+        self.threshold = float(threshold)
+        self.deeppix_weight = float(deeppix_weight)
+        self.minifas_weight = float(minifas_weight)
 
         # --- DeepPixBiS ---
         self._deeppix = self._load_or_download(

@@ -133,6 +133,8 @@ python create_facebank.py \
 
 Use only images for which you have an appropriate legal basis and consent. Protect facebank files as sensitive biometric data.
 
+The repository currently tracks three sample face images under `data/images/` for local tests. Verify their provenance, permitted use, and consent before redistributing this fork. Do not add real-person images or face embeddings to public commits without documented authorization.
+
 ## Run the webcam demo
 
 ```bash

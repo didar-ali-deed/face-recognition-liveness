@@ -1,7 +1,7 @@
 """
 app.py
 ------
-KYC-ready Flask API for NFC e-Passport verification.
+Experimental Flask API for e-passport face-image matching and presentation-attack research.
 
 Designed to integrate directly with the React Native KYC app (LivenessService.ts).
 
@@ -319,15 +319,11 @@ def _distance_to_similarity(distance: float) -> float:
     """
     Convert L2 embedding distance to a 0-1 similarity score.
 
-    InceptionResNetV1 (VGGFace2) produces L2 distances where:
-      ~0.0  = same person (identical images)
-      ~0.6  = likely same person
-      ~1.0  = borderline
-      ~1.5+ = different people
-
-    We map this to a [0, 1] similarity score where 1 = identical.
-    Using exponential decay: similarity = exp(-distance * k)
-    Tuned so distance=0.6 → similarity≈0.87, distance=1.0 → similarity≈0.72
+    This is a presentation-only heuristic, not a calibrated probability or
+    validated biometric confidence score. It maps distance to exp(-0.22 * d):
+      distance 0.6 -> similarity about 0.876
+      distance 1.0 -> similarity about 0.803
+      distance 1.5 -> similarity about 0.719
     """
     import math
     return round(math.exp(-distance * 0.22), 4)

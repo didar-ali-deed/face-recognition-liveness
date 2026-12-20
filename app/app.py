@@ -96,7 +96,7 @@ if not np.isfinite(max_content_mb) or max_content_mb <= 0:
 if max_image_pixels <= 0:
     raise ValueError("MAX_IMAGE_PIXELS must be a positive integer.")
 
-# KYC thresholds — aligned with React Native app decision logic
+# Configurable decision thresholds; validate on representative data before any pilot.
 LIVENESS_THRESHOLD    = float(environ.get("LIVENESS_THRESHOLD", "0.80"))   # app requires >= 0.80
 FACE_MATCH_THRESHOLD  = float(environ.get("FACE_MATCH_THRESHOLD", "0.85"))  # app requires >= 0.85
 IDENTITY_THRESHOLD    = float(environ.get("IDENTITY_THRESHOLD", "0.9"))
@@ -364,7 +364,7 @@ def health():
     })
 
 
-# ------ KYC PRIMARY ENDPOINTS (used by React Native LivenessService.ts) ------
+# ------ PRIMARY INTEGRATION ENDPOINTS (used by the React Native demo) ------
 
 @app.route("/liveness", methods=["POST"])
 @require_api_key
@@ -410,7 +410,7 @@ def face_match():
     """
     Compare passport chip face (DG2) with a live selfie.
 
-    This is the primary KYC endpoint called by LivenessService.ts.
+    This is the primary face-comparison endpoint called by the React Native demo.
 
     Request option A — raw DG2 TLV bytes (recommended):
       {
